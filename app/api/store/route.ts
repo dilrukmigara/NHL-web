@@ -1,10 +1,11 @@
+import {neon} from '@neondatabase/serverless'
 import {env} from 'cloudflare:workers'
 import {owner} from '../../guard'
 export const dynamic='force-dynamic'
 const json=(data:unknown,status=200)=>Response.json(data,{status,headers:{'cache-control':'private, no-store'}})
 async function state(req:Request){
- const db=env.DB!
- const row=await db.prepare('select * from store where id=1').first<{owner:string,data:string,version:number}>()
+ const db=neon((env as typeof env & {DATABASE_URL:string}).DATABASE_URL)
+ const [row]=await db`SELECT * FROM nlh_store.store WHERE id=1`
  return {db,row,u:{userId:row?.owner||"store-manager"},admin:await owner(req)}
 }
 export async function GET(req:Request){
@@ -25,6 +26,6 @@ export async function POST(req:Request){
  if(!Array.isArray(data?.items)||!Array.isArray(data.people)||data.items.some((p:any)=>!p.name||!/^\/(photo\/[\da-f-]+|\d+\.webp)$/.test(p.img)||!(p.price>0)||!Number.isInteger(p.stock)||p.stock<0))return json('Check product fields',400)
  const raw=JSON.stringify(data)
  if(raw.length>500000)return json('Catalog too large',413)
- const result=row?await db.prepare('update store set data=?, version=version+1 where id=1 and owner=? and version=?').bind(raw,u.userId,version).run():await db.prepare('insert or ignore into store values(1,?,?,1)').bind(u.userId,raw).run()
- return result.meta.changes?json({version:version+1}):json('Store has changed. Reload before editing.',409)
+ const result=row?await db`UPDATE nlh_store.store SET data=${raw}, version=version+1 WHERE id=1 AND owner=${u.userId} AND version=${version} RETURNING version`:await db`INSERT INTO nlh_store.store VALUES(1,${u.userId},${raw},1) ON CONFLICT DO NOTHING RETURNING version`
+ return result.length?json({version:result[0].version}):json('Store has changed. Reload before editing.',409)
 }
